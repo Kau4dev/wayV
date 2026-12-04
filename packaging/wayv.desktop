@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=WayV
+GenericName=Clipboard Manager
+Comment=Gerenciador de área de transferência 100% em memória RAM para GNOME Wayland
+Exec=__WAYV_BIN__ --daemon
+Icon=edit-paste-symbolic
+Terminal=false
+Categories=Utility;
+StartupNotify=false
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=2

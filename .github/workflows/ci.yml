@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile Python modules
+        run: python3 -m py_compile src/*.py
+
+      - name: Run unit & security tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Validate shell scripts syntax
+        run: |
+          bash -n install.sh uninstall.sh
+          test -x install.sh
+          test -x uninstall.sh
+
+      - name: Validate GNOME extension metadata and JS syntax
+        run: |
+          python3 -m json.tool extension/wayv-bridge@wayv.local/metadata.json >/dev/null
+          node --check extension/wayv-bridge@wayv.local/extension.js

@@ -1,0 +1,211 @@
+/* WayV: Windows 11-inspired translucent glassmorphism styling */
+
+window.wayv-window {
+    background-color: transparent;
+    box-shadow: none;
+}
+
+.wayv-shell {
+    border-radius: 14px;
+    margin: 10px;
+    transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+window.wayv-dark .wayv-shell {
+    background-color: rgba(30, 30, 34, 0.86);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    color: #f3f3f5;
+}
+
+window.wayv-light .wayv-shell {
+    background-color: rgba(246, 246, 249, 0.90);
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+    color: #1b1b1f;
+}
+
+.wayv-header {
+    padding: 12px 14px 10px 14px;
+}
+
+window.wayv-dark .wayv-header {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+window.wayv-light .wayv-header {
+    border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.wayv-title {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+}
+
+.wayv-clear-btn {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 10px;
+    min-height: 26px;
+    border-radius: 8px;
+}
+
+.wayv-pause-btn {
+    min-width: 28px;
+    min-height: 26px;
+    padding: 4px 6px;
+    border-radius: 8px;
+    margin-right: 4px;
+    opacity: 0.8;
+    transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.wayv-pause-btn:hover {
+    opacity: 1.0;
+}
+
+window.wayv-dark .wayv-clear-btn:hover,
+window.wayv-dark .wayv-pause-btn:hover {
+    background-color: rgba(255, 255, 255, 0.10);
+}
+
+window.wayv-light .wayv-clear-btn:hover,
+window.wayv-light .wayv-pause-btn:hover {
+    background-color: rgba(0, 0, 0, 0.07);
+}
+
+window.wayv-dark .wayv-pause-btn:checked {
+    opacity: 1.0;
+    background-color: rgba(245, 194, 17, 0.22);
+    color: #f6d32d;
+}
+
+window.wayv-light .wayv-pause-btn:checked {
+    opacity: 1.0;
+    background-color: rgba(229, 165, 10, 0.20);
+    color: #ae7b03;
+}
+
+.wayv-scroll {
+    background-color: transparent;
+}
+
+list.wayv-list {
+    background-color: transparent;
+    padding: 6px 0;
+}
+
+list.wayv-list > row.wayv-row {
+    background-color: transparent;
+    padding: 4px 10px;
+    margin: 0;
+    border-radius: 0;
+    outline: none;
+}
+
+list.wayv-list > row.wayv-row:hover,
+list.wayv-list > row.wayv-row:selected {
+    background-color: transparent;
+}
+
+.wayv-card {
+    border-radius: 10px;
+    padding: 10px 8px 10px 12px;
+    border: 1px solid transparent;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+window.wayv-dark .wayv-card {
+    background-color: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.06);
+}
+
+window.wayv-dark row.wayv-row:hover .wayv-card {
+    background-color: rgba(255, 255, 255, 0.11);
+    border-color: rgba(255, 255, 255, 0.14);
+}
+
+window.wayv-dark row.wayv-row:selected .wayv-card {
+    background-color: rgba(98, 160, 234, 0.20);
+    border-color: rgba(98, 160, 234, 0.85);
+}
+
+window.wayv-light .wayv-card {
+    background-color: rgba(255, 255, 255, 0.72);
+    border-color: rgba(0, 0, 0, 0.06);
+}
+
+window.wayv-light row.wayv-row:hover .wayv-card {
+    background-color: rgba(255, 255, 255, 0.94);
+    border-color: rgba(0, 0, 0, 0.12);
+}
+
+window.wayv-light row.wayv-row:selected .wayv-card {
+    background-color: rgba(53, 132, 228, 0.15);
+    border-color: rgba(53, 132, 228, 0.85);
+}
+
+.wayv-card-text {
+    font-size: 13px;
+    line-height: 1.35;
+}
+
+.wayv-thumb-frame {
+    border-radius: 6px;
+}
+
+.wayv-thumb {
+    border-radius: 6px;
+}
+
+.wayv-actions {
+    margin-left: 6px;
+}
+
+.wayv-action-btn {
+    min-width: 26px;
+    min-height: 26px;
+    padding: 3px;
+    border-radius: 7px;
+    opacity: 0.65;
+    transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.wayv-action-btn:hover {
+    opacity: 1.0;
+}
+
+window.wayv-dark .wayv-action-btn:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+window.wayv-light .wayv-action-btn:hover {
+    background-color: rgba(0, 0, 0, 0.09);
+}
+
+.wayv-pin-btn.pinned {
+    opacity: 1.0;
+}
+
+window.wayv-dark .wayv-pin-btn.pinned {
+    color: #62a0ea;
+}
+
+window.wayv-light .wayv-pin-btn.pinned {
+    color: #1c71d8;
+}
+
+.wayv-empty {
+    padding: 36px 24px;
+    opacity: 0.68;
+}
+
+.wayv-empty-title {
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.wayv-empty-subtitle {
+    font-size: 12px;
+}

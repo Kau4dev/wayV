@@ -1,0 +1,14 @@
+{
+  "uuid": "wayv-bridge@wayv.local",
+  "name": "WayV Bridge",
+  "description": "In-RAM D-Bus clipboard and cursor-positioning bridge for WayV on GNOME Wayland",
+  "shell-version": [
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
+    "51"
+  ],
+  "version": 1
+}
