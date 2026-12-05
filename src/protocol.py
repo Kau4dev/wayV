@@ -9,6 +9,7 @@ from typing import Iterable
 
 MAX_TEXT_BYTES = 512 * 1024  # 512 KiB
 MAX_IMAGE_BYTES = 15 * 1024 * 1024  # 15 MiB
+MAX_PREVIEW_CHARS = 320
 
 # Private Unix socket framing: 1-byte msg_type + 4-byte uint32 big-endian length
 HEADER_STRUCT = struct.Struct(">BI")
@@ -21,6 +22,7 @@ MSG_SET_TEXT = 0x11
 MSG_SET_IMAGE = 0x12
 MSG_SYNC_CURRENT = 0x13
 MSG_POSITION_WINDOW = 0x14
+MSG_PASTE_TARGET = 0x15
 
 _MAX_PAYLOAD_BY_TYPE: dict[int, int] = {
     MSG_TEXT_CHANGED: MAX_TEXT_BYTES,
@@ -29,6 +31,7 @@ _MAX_PAYLOAD_BY_TYPE: dict[int, int] = {
     MSG_SET_IMAGE: MAX_IMAGE_BYTES,
     MSG_SYNC_CURRENT: 0,
     MSG_POSITION_WINDOW: POSITION_STRUCT.size,
+    MSG_PASTE_TARGET: 0,
 }
 
 # Standard Linux / FreeDesktop / Password-Manager confidential clipboard markers
@@ -86,6 +89,15 @@ def decode_header(header: bytes) -> tuple[int, int]:
     if msg_type == MSG_POSITION_WINDOW and payload_len != POSITION_STRUCT.size:
         raise ValueError("MSG_POSITION_WINDOW payload must be 8 bytes")
     return msg_type, payload_len
+
+
+def format_preview_text(text: str) -> str:
+    """Compact whitespace and cap length to prevent Pango layout CPU stalls."""
+    lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
+    preview = "\n".join(lines[:4]) if lines else text.strip()
+    if len(preview) > MAX_PREVIEW_CHARS:
+        return preview[:MAX_PREVIEW_CHARS].rstrip() + "…"
+    return preview
 
 
 def get_bridge_socket_dir() -> Path:

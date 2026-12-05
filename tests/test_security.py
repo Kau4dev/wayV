@@ -16,6 +16,7 @@ from protocol import (  # noqa: E402
     MAX_IMAGE_BYTES,
     MAX_TEXT_BYTES,
     MSG_IMAGE_CHANGED,
+    MSG_PASTE_TARGET,
     MSG_POSITION_WINDOW,
     MSG_SET_TEXT,
     MSG_SYNC_CURRENT,
@@ -56,6 +57,9 @@ class TestSecurityControls(unittest.TestCase):
         sync_frame = encode_frame(MSG_SYNC_CURRENT, b"")
         self.assertEqual(decode_header(sync_frame), (MSG_SYNC_CURRENT, 0))
 
+        paste_frame = encode_frame(MSG_PASTE_TARGET, b"")
+        self.assertEqual(decode_header(paste_frame), (MSG_PASTE_TARGET, 0))
+
         self.assertEqual(max_payload_for_type(MSG_IMAGE_CHANGED), MAX_IMAGE_BYTES)
 
         # Reject unknown message types
@@ -66,27 +70,26 @@ class TestSecurityControls(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode_header(HEADER_STRUCT.pack(MSG_SET_TEXT, MAX_TEXT_BYTES + 1))
 
-        # Reject non-empty payload for SYNC_CURRENT
+        # Reject non-empty payload for SYNC_CURRENT / PASTE_TARGET
         with self.assertRaises(ValueError):
             decode_header(HEADER_STRUCT.pack(MSG_SYNC_CURRENT, 1))
+        with self.assertRaises(ValueError):
+            decode_header(HEADER_STRUCT.pack(MSG_PASTE_TARGET, 1))
 
         # Reject malformed POSITION_WINDOW length
         with self.assertRaises(ValueError):
             decode_header(HEADER_STRUCT.pack(MSG_POSITION_WINDOW, 4))
 
     def test_preview_text_length_is_bounded(self) -> None:
-        try:
-            from ui import MAX_PREVIEW_CHARS, _format_preview_text
-        except ImportError:
-            self.skipTest("GTK4 bindings unavailable in headless environment")
+        from protocol import MAX_PREVIEW_CHARS, format_preview_text
 
         huge = "A" * (512 * 1024)
-        preview = _format_preview_text(huge)
+        preview = format_preview_text(huge)
         self.assertLessEqual(len(preview), MAX_PREVIEW_CHARS + 1)
         self.assertTrue(preview.endswith("…"))
 
         multiline = "\n\n  linha1  \n  linha2 \n\n linha3 \n linha4 \n linha5 \n"
-        self.assertEqual(_format_preview_text(multiline), "linha1\nlinha2\nlinha3\nlinha4")
+        self.assertEqual(format_preview_text(multiline), "linha1\nlinha2\nlinha3\nlinha4")
 
 
 if __name__ == "__main__":
