@@ -1,3 +1,4 @@
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
@@ -16,6 +17,7 @@ const MSG_SET_TEXT = 0x11;
 const MSG_SET_IMAGE = 0x12;
 const MSG_SYNC_CURRENT = 0x13;
 const MSG_POSITION_WINDOW = 0x14;
+const MSG_PASTE_TARGET = 0x15;
 
 const MAX_TEXT_BYTES = 512 * 1024;
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
@@ -23,6 +25,38 @@ const MAX_IMAGE_DIM = 8192;
 const MAX_IMAGE_PIXELS = 16777216;
 const WORKAREA_MARGIN = 12;
 const CURSOR_OFFSET = 10;
+
+const TERMINAL_IDENTIFIERS = new Set([
+    'gnome-terminal',
+    'gnome-terminal-server',
+    'org.gnome.terminal',
+    'org.gnome.console',
+    'kgx',
+    'ptyxis',
+    'org.gnome.ptyxis',
+    'kitty',
+    'alacritty',
+    'wezterm',
+    'org.wezfurlong.wezterm',
+    'ghostty',
+    'com.mitchellh.ghostty',
+    'tilix',
+    'terminator',
+    'konsole',
+    'foot',
+    'footclient',
+    'xterm',
+    'uxterm',
+    'urxvt',
+    'guake',
+    'yakuake',
+    'tabby',
+    'warp-terminal',
+    'rio',
+    'hyper',
+    'blackbox',
+    'com.raggesilver.blackbox',
+]);
 
 const SENSITIVE_MIME_TYPES = new Set([
     'x-kde-passwordmanagerhint',
@@ -38,6 +72,29 @@ function isSensitiveMimeTypes(mimetypes) {
     for (const mime of mimetypes) {
         const normalized = String(mime).split(';', 1)[0].trim().toLowerCase();
         if (SENSITIVE_MIME_TYPES.has(normalized))
+            return true;
+    }
+    return false;
+}
+
+function isTerminalWindow(metaWindow) {
+    if (!metaWindow)
+        return false;
+    const candidates = [
+        metaWindow.get_gtk_application_id() || '',
+        metaWindow.get_wm_class() || '',
+        typeof metaWindow.get_wm_class_instance === 'function'
+            ? metaWindow.get_wm_class_instance() || ''
+            : '',
+    ];
+    for (const raw of candidates) {
+        const lower = raw.trim().toLowerCase();
+        if (!lower)
+            continue;
+        if (TERMINAL_IDENTIFIERS.has(lower))
+            return true;
+        const tokens = lower.split(/[.\s/]+/);
+        if (tokens.some(tok => TERMINAL_IDENTIFIERS.has(tok)))
             return true;
     }
     return false;
@@ -74,6 +131,7 @@ function maxPayloadForType(msgType) {
     case MSG_SET_IMAGE:
         return MAX_IMAGE_BYTES;
     case MSG_SYNC_CURRENT:
+    case MSG_PASTE_TARGET:
         return 0;
     case MSG_POSITION_WINDOW:
         return 8;
@@ -96,14 +154,31 @@ export default class WayVBridgeExtension extends Extension {
 
         this._ownerChangedId = 0;
         this._windowCreatedId = 0;
+        this._focusWindowId = 0;
         this._suppressTimeoutId = 0;
         this._windowPositionIdleId = 0;
+        this._programmaticMoveIdleId = 0;
+        this._pasteTimeoutId = 0;
+        this._keyReleaseTimeoutId = 0;
         this._suppressNext = false;
+
+        this._lastExternalWindow = null;
+        this._savedPosition = null;
+        this._userMovedWindow = false;
+        this._isProgrammaticMove = false;
+        this._trackedWin = null;
+        this._trackedWinPosId = 0;
+        this._trackedWinUnmanagedId = 0;
+        this._virtualKeyboard = null;
+        this._pressedKeys = [];
+
         this._textEncoder = new TextEncoder();
         this._textDecoder = new TextDecoder('utf-8', {fatal: true});
+        this._cmdlineDecoder = new TextDecoder('utf-8', {fatal: false});
         this._selfCreds = new Gio.Credentials();
 
         this._startPrivateSocketServer();
+        this._updateLastExternalWindow();
 
         const selection = global.display.get_selection();
         this._ownerChangedId = selection.connect(
@@ -117,6 +192,11 @@ export default class WayVBridgeExtension extends Extension {
             }
         );
 
+        this._focusWindowId = global.display.connect(
+            'notify::focus-window',
+            () => this._updateLastExternalWindow()
+        );
+
         this._windowCreatedId = global.display.connect(
             'window-created',
             (_display, metaWindow) => {
@@ -124,6 +204,7 @@ export default class WayVBridgeExtension extends Extension {
                     return;
                 if (!this._isAuthenticatedWindow(metaWindow))
                     return;
+                this._trackWayVWindow(metaWindow);
                 this._scheduleWindowPlacement(metaWindow);
             }
         );
@@ -138,15 +219,34 @@ export default class WayVBridgeExtension extends Extension {
             GLib.source_remove(this._windowPositionIdleId);
             this._windowPositionIdleId = 0;
         }
+        if (this._programmaticMoveIdleId) {
+            GLib.source_remove(this._programmaticMoveIdleId);
+            this._programmaticMoveIdleId = 0;
+        }
+        if (this._pasteTimeoutId) {
+            GLib.source_remove(this._pasteTimeoutId);
+            this._pasteTimeoutId = 0;
+        }
+        if (this._keyReleaseTimeoutId) {
+            GLib.source_remove(this._keyReleaseTimeoutId);
+            this._keyReleaseTimeoutId = 0;
+        }
+        this._releasePressedKeys();
+
         if (this._ownerChangedId) {
             global.display.get_selection().disconnect(this._ownerChangedId);
             this._ownerChangedId = 0;
+        }
+        if (this._focusWindowId) {
+            global.display.disconnect(this._focusWindowId);
+            this._focusWindowId = 0;
         }
         if (this._windowCreatedId) {
             global.display.disconnect(this._windowCreatedId);
             this._windowCreatedId = 0;
         }
 
+        this._untrackWayVWindow();
         this._closeClient();
 
         if (this._service) {
@@ -160,6 +260,11 @@ export default class WayVBridgeExtension extends Extension {
         }
 
         this._removeSocketFile();
+        this._lastExternalWindow = null;
+        this._virtualKeyboard = null;
+        this._savedPosition = null;
+        this._userMovedWindow = false;
+        this._isProgrammaticMove = false;
         this._suppressNext = false;
     }
 
@@ -249,14 +354,30 @@ export default class WayVBridgeExtension extends Extension {
 
     _verifyWayVPeer(pid) {
         try {
+            // Note: /proc/<pid>/exe is intentionally unreadable when WayV sets PR_SET_DUMPABLE=0.
+            // Rely on SO_PEERCRED (UID === myUid on 0600 socket) + strict cmdline validation.
             const cmdlineFile = Gio.File.new_for_path(`/proc/${pid}/cmdline`);
             const [ok, bytes] = cmdlineFile.load_contents(null);
             if (!ok || !bytes)
                 return false;
-            const cmdline = new TextDecoder('utf-8', {fatal: false})
-                .decode(bytes)
-                .replace(/\0/g, ' ');
-            return cmdline.includes('main.py') || cmdline.includes('wayv');
+            const args = this._cmdlineDecoder.decode(bytes).split('\0').filter(Boolean);
+            if (args.length < 2)
+                return false;
+            const exeArg = GLib.path_get_basename(args[0]);
+            if (exeArg !== 'python3' && !/^python3(\.\d+)+$/.test(exeArg))
+                return false;
+            let scriptArg = null;
+            for (const arg of args.slice(1)) {
+                if (arg === '-c' || arg === '-m')
+                    return false;
+                if (arg.startsWith('-'))
+                    continue;
+                scriptArg = arg;
+                break;
+            }
+            if (!scriptArg)
+                return false;
+            return scriptArg.endsWith('/src/main.py') || scriptArg === 'src/main.py';
         } catch (_e) {
             return false;
         }
@@ -429,6 +550,9 @@ export default class WayVBridgeExtension extends Extension {
                 this._positionMetaWindow(metaWindow, width, height);
             break;
         }
+        case MSG_PASTE_TARGET:
+            this._pasteIntoLastWindow();
+            break;
         default:
             break;
         }
@@ -543,6 +667,141 @@ export default class WayVBridgeExtension extends Extension {
         }
     }
 
+    _updateLastExternalWindow() {
+        const win = global.display.get_focus_window();
+        if (!win)
+            return;
+        if (win.get_gtk_application_id() === APP_ID)
+            return;
+        const winType = win.get_window_type();
+        if (winType === Meta.WindowType.DESKTOP || winType === Meta.WindowType.DOCK)
+            return;
+        this._lastExternalWindow = win;
+    }
+
+    _getValidLastExternalWindow() {
+        if (!this._lastExternalWindow)
+            return null;
+        for (const actor of global.get_window_actors()) {
+            if (actor.get_meta_window() === this._lastExternalWindow)
+                return this._lastExternalWindow;
+        }
+        this._lastExternalWindow = null;
+        return null;
+    }
+
+    _pasteIntoLastWindow() {
+        if (this._pasteTimeoutId) {
+            GLib.source_remove(this._pasteTimeoutId);
+            this._pasteTimeoutId = 0;
+        }
+        if (this._keyReleaseTimeoutId) {
+            GLib.source_remove(this._keyReleaseTimeoutId);
+            this._keyReleaseTimeoutId = 0;
+        }
+        this._releasePressedKeys();
+
+        if (Main.screenShield?.locked || Main.modalCount > 0)
+            return;
+
+        const wayvWin = this._findWayVWindow();
+        if (wayvWin)
+            wayvWin.make_above();
+
+        const targetWin = this._getValidLastExternalWindow();
+        if (!targetWin)
+            return;
+
+        Main.activateWindow(targetWin, global.get_current_time());
+        if (wayvWin)
+            wayvWin.make_above();
+
+        let attempts = 0;
+        const checkAndPaste = () => {
+            this._pasteTimeoutId = 0;
+            if (Main.screenShield?.locked || Main.modalCount > 0)
+                return GLib.SOURCE_REMOVE;
+            const focused = global.display.get_focus_window();
+            if (focused === targetWin) {
+                this._emitPasteShortcut(isTerminalWindow(targetWin));
+                return GLib.SOURCE_REMOVE;
+            }
+            attempts += 1;
+            if (attempts >= 3)
+                return GLib.SOURCE_REMOVE;
+            this._pasteTimeoutId = GLib.timeout_add(
+                GLib.PRIORITY_DEFAULT,
+                60,
+                checkAndPaste
+            );
+            return GLib.SOURCE_REMOVE;
+        };
+
+        this._pasteTimeoutId = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT,
+            75,
+            checkAndPaste
+        );
+    }
+
+    _emitPasteShortcut(useShift) {
+        if (!this._virtualKeyboard) {
+            const seat = Clutter.get_default_backend().get_default_seat();
+            this._virtualKeyboard = seat.create_virtual_device(
+                Clutter.VirtualDeviceType.KEYBOARD
+            );
+        }
+
+        const now = GLib.get_monotonic_time();
+        const keys = useShift
+            ? [Clutter.KEY_Control_L, Clutter.KEY_Shift_L, Clutter.KEY_V]
+            : [Clutter.KEY_Control_L, Clutter.KEY_v];
+
+        try {
+            for (const keyval of keys) {
+                this._virtualKeyboard.notify_keyval(
+                    now,
+                    keyval,
+                    Clutter.KeyState.PRESSED
+                );
+                this._pressedKeys.push(keyval);
+            }
+        } catch (e) {
+            this._releasePressedKeys();
+            throw e;
+        }
+
+        this._keyReleaseTimeoutId = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT,
+            18,
+            () => {
+                this._keyReleaseTimeoutId = 0;
+                this._releasePressedKeys();
+                return GLib.SOURCE_REMOVE;
+            }
+        );
+    }
+
+    _releasePressedKeys() {
+        if (!this._virtualKeyboard || this._pressedKeys.length === 0) {
+            this._pressedKeys = [];
+            return;
+        }
+        const now = GLib.get_monotonic_time();
+        while (this._pressedKeys.length > 0) {
+            const keyval = this._pressedKeys.pop();
+            try {
+                this._virtualKeyboard.notify_keyval(
+                    now,
+                    keyval,
+                    Clutter.KeyState.RELEASED
+                );
+            } catch (_e) {
+                // Best-effort release for remaining modifiers
+            }
+        }
+    }
+
     _isAuthenticatedWindow(metaWindow) {
         if (metaWindow.get_gtk_application_id() !== APP_ID)
             return false;
@@ -552,12 +811,51 @@ export default class WayVBridgeExtension extends Extension {
     }
 
     _findWayVWindow() {
+        if (this._trackedWin && this._isAuthenticatedWindow(this._trackedWin))
+            return this._trackedWin;
         for (const actor of global.get_window_actors()) {
             const win = actor.get_meta_window();
             if (win && this._isAuthenticatedWindow(win))
                 return win;
         }
         return null;
+    }
+
+    _trackWayVWindow(metaWindow) {
+        if (this._trackedWin === metaWindow)
+            return;
+        this._untrackWayVWindow();
+        this._trackedWin = metaWindow;
+        this._trackedWinPosId = metaWindow.connect('position-changed', () => {
+            if (this._isProgrammaticMove)
+                return;
+            const rect = metaWindow.get_frame_rect();
+            if (rect.width > 0 && rect.height > 0) {
+                this._savedPosition = {x: rect.x, y: rect.y};
+                this._userMovedWindow = true;
+            }
+        });
+        this._trackedWinUnmanagedId = metaWindow.connect('unmanaged', () => {
+            this._untrackWayVWindow();
+        });
+    }
+
+    _untrackWayVWindow() {
+        if (this._windowPositionIdleId) {
+            GLib.source_remove(this._windowPositionIdleId);
+            this._windowPositionIdleId = 0;
+        }
+        if (this._trackedWin) {
+            if (this._trackedWinPosId) {
+                this._trackedWin.disconnect(this._trackedWinPosId);
+                this._trackedWinPosId = 0;
+            }
+            if (this._trackedWinUnmanagedId) {
+                this._trackedWin.disconnect(this._trackedWinUnmanagedId);
+                this._trackedWinUnmanagedId = 0;
+            }
+            this._trackedWin = null;
+        }
     }
 
     _scheduleWindowPlacement(metaWindow) {
@@ -567,6 +865,8 @@ export default class WayVBridgeExtension extends Extension {
         }
         this._windowPositionIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
             this._windowPositionIdleId = 0;
+            if (this._trackedWin !== metaWindow)
+                return GLib.SOURCE_REMOVE;
             const rect = metaWindow.get_frame_rect();
             this._positionMetaWindow(
                 metaWindow,
@@ -578,28 +878,47 @@ export default class WayVBridgeExtension extends Extension {
     }
 
     _positionMetaWindow(metaWindow, fallbackWidth, fallbackHeight) {
+        this._trackWayVWindow(metaWindow);
+
         const frame = metaWindow.get_frame_rect();
         const winW = frame.width > 0 ? frame.width : fallbackWidth;
         const winH = frame.height > 0 ? frame.height : fallbackHeight;
 
-        const [px, py] = global.get_pointer();
-        let monitorIdx = global.display.get_monitor_index_for_rect(
-            new Mtk.Rectangle({x: px, y: py, width: 1, height: 1})
-        );
+        let targetX;
+        let targetY;
+        let monitorIdx;
+
+        if (this._userMovedWindow && this._savedPosition) {
+            targetX = this._savedPosition.x;
+            targetY = this._savedPosition.y;
+            monitorIdx = global.display.get_monitor_index_for_rect(
+                new Mtk.Rectangle({x: targetX, y: targetY, width: 1, height: 1})
+            );
+        } else {
+            const [px, py] = global.get_pointer();
+            monitorIdx = global.display.get_monitor_index_for_rect(
+                new Mtk.Rectangle({x: px, y: py, width: 1, height: 1})
+            );
+            targetX = px + CURSOR_OFFSET;
+            targetY = py + CURSOR_OFFSET;
+
+            const preArea = Main.layoutManager.getWorkAreaForMonitor(
+                monitorIdx >= 0 ? monitorIdx : global.display.get_current_monitor()
+            );
+            if (preArea) {
+                if (targetX + winW + WORKAREA_MARGIN > preArea.x + preArea.width)
+                    targetX = px - winW - CURSOR_OFFSET;
+                if (targetY + winH + WORKAREA_MARGIN > preArea.y + preArea.height)
+                    targetY = py - winH - CURSOR_OFFSET;
+            }
+        }
+
         if (monitorIdx < 0)
             monitorIdx = global.display.get_current_monitor();
 
         const workArea = Main.layoutManager.getWorkAreaForMonitor(monitorIdx);
         if (!workArea)
             return false;
-
-        let targetX = px + CURSOR_OFFSET;
-        let targetY = py + CURSOR_OFFSET;
-
-        if (targetX + winW + WORKAREA_MARGIN > workArea.x + workArea.width)
-            targetX = px - winW - CURSOR_OFFSET;
-        if (targetY + winH + WORKAREA_MARGIN > workArea.y + workArea.height)
-            targetY = py - winH - CURSOR_OFFSET;
 
         const minX = workArea.x + WORKAREA_MARGIN;
         const maxX = Math.max(minX, workArea.x + workArea.width - winW - WORKAREA_MARGIN);
@@ -609,8 +928,18 @@ export default class WayVBridgeExtension extends Extension {
         targetX = Math.min(Math.max(targetX, minX), maxX);
         targetY = Math.min(Math.max(targetY, minY), maxY);
 
+        if (this._programmaticMoveIdleId) {
+            GLib.source_remove(this._programmaticMoveIdleId);
+            this._programmaticMoveIdleId = 0;
+        }
+        this._isProgrammaticMove = true;
         metaWindow.make_above();
         metaWindow.move_frame(true, Math.round(targetX), Math.round(targetY));
+        this._programmaticMoveIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._isProgrammaticMove = false;
+            this._programmaticMoveIdleId = 0;
+            return GLib.SOURCE_REMOVE;
+        });
         return true;
     }
 }
