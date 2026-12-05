@@ -17,14 +17,14 @@ No GNOME sobre Wayland, compositores bloqueiam a leitura do clipboard por aplica
 O **WayV** resolve isso com uma arquitetura limpa, reativa e focada em privacidade:
 
 - **100% em memória RAM:** zero SQLite, zero JSON e zero arquivos temporários. Encerrou o processo ou desligou o PC, todo o histórico desaparece.
-- **Pop-up translúcido (Glassmorphism):** construído com **GTK4 + libadwaita (`Adw 1`)**, cantos arredondados e adaptação automática ao tema claro/escuro do GNOME.
+- **Pop-up translúcido, arrastável e persistente:** construído com **GTK4 + libadwaita (`Adw 1`)**, cantos arredondados, adaptação automática ao tema claro/escuro, arraste pela barra de título (lembrando a posição durante a sessão) e modo sempre visível no topo para colar vários itens em sequência.
+- **Colagem automática no alvo marcado:** ao clicar em um card (ou pressionar `Enter`), o item é copiado, promovido para o topo (índice `0`) e colado automaticamente na janela ativa anterior (`Ctrl + V` em apps padrão ou `Ctrl + Shift + V` detectado automaticamente em terminais) sem fechar o WayV.
 - **Texto e Imagens (PNG):** prévia de até 3 linhas para textos e miniatura otimizada em cache para capturas de tela.
 - **Cache LRU + Fixar (Pin):**
   - Novos itens e itens selecionados vão automaticamente para o topo (índice `0`), com deduplicação por conteúdo (SHA-256).
   - Até **30 itens não fixados** e **20 fixados**, protegidos por um orçamento global de memória (64 MiB).
   - Itens fixados ficam protegidos contra o limite de capacidade e contra o botão **Limpar tudo**.
-- **Atalho global `Super + V` e abertura junto ao cursor:** exatamente onde você está olhando, como no Windows 11.
-- **Navegação instantânea por teclado:** `↑` / `↓`, `Enter` para copiar e fechar, `Esc` ou clique fora para ocultar sem encerrar o daemon.
+- **Atalho global `Super + V` e abertura inteligente:** abre próximo ao cursor na primeira vez e respeita a posição onde você moveu a janela; fecha apenas pelo botão `✕`, `Esc` ou `Super + V`.
 
 ---
 
@@ -96,10 +96,11 @@ O que o [install.sh](install.sh) faz:
 
 | Ação / Atalho | Comportamento |
 |---|---|
-| `Super + V` | Abre ou oculta a janela flutuante próximo ao cursor |
+| `Super + V` | Abre ou oculta a janela flutuante (perto do cursor ou na última posição arrastada) |
+| **Arrastar cabeçalho** | Move o painel flutuante livremente pela tela e lembra a posição na sessão |
 | `↑` / `↓` | Navega pelos itens do histórico |
-| `Enter` ou **Clique** | Copia o item selecionado para o clipboard, promove para o topo e oculta a janela |
-| `Esc` ou **Clique fora** | Oculta a janela mantendo o daemon ativo em RAM |
+| `Enter` ou **Clique** | Copia o item, promove para o topo (índice `0`) e cola automaticamente no app marcado (`Ctrl + V` / `Ctrl + Shift + V`) mantendo o painel aberto |
+| `Esc` ou botão **✕** | Fecha/oculta a janela mantendo o daemon ativo em RAM |
 | **Alfinete (Pin)** | Fixa/desafixa o item (protege contra limite de 30 itens e *Limpar tudo*) |
 | **Pausar (⏸)** | Ativa/desativa o modo privado (suspende novas capturas temporariamente) |
 | **Limpar tudo** | Remove todos os itens não fixados |

@@ -20,6 +20,9 @@ O WayV foi projetado para operar **100% em memória RAM** no ambiente GNOME/Wayl
 4. **Proteção contra exaustão de memória e PNG bombs:**
    - Limites padrão: 30 itens não fixados, 20 fixados, teto global de 64 MiB comprimidos, textos até 512 KiB, prévia limitada a 320 caracteres (Pango sem markup) e validação de cabeçalho `IHDR` de PNGs (`<= 8192×8192` e `<= 16 MP`) antes da decodificação.
 
+5. **Injeção controlada de colagem (`Clutter.VirtualInputDevice`):**
+   - O disparo de `Ctrl + V` / `Ctrl + Shift + V` ocorre exclusivamente mediante ação explícita do usuário (clique ou `Enter` em um card) trafegada pelo socket Unix autenticado (`0600`), e somente após confirmar que a janela externa alvo recuperou o foco do compositor.
+
 ## Reportando Vulnerabilidades
 
 Se você encontrar uma falha de segurança, **não abra uma issue pública** com detalhes de exploração. Envie um relato privado usando **GitHub Security Advisories** (*Security → Advisories → Report a vulnerability*) ou entre em contato diretamente com os mantenedores do repositório.
