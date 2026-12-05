@@ -24,6 +24,7 @@ from protocol import (  # noqa: E402
     MAX_IMAGE_BYTES,
     MAX_TEXT_BYTES,
     MSG_IMAGE_CHANGED,
+    MSG_PASTE_TARGET,
     MSG_POSITION_WINDOW,
     MSG_SET_IMAGE,
     MSG_SET_TEXT,
@@ -83,6 +84,8 @@ class ClipboardMonitor:
 
         self._ignore_hash: Optional[str] = None
         self._ignore_until: float = 0.0
+        self._last_seen_hash: Optional[str] = None
+        self._suppressed_hash: Optional[str] = None
         self._paused: bool = False
         self._screen_locked: bool = False
         self._started: bool = False
@@ -96,6 +99,11 @@ class ClipboardMonitor:
     def is_paused(self) -> bool:
         """Return True when user privacy pause is active."""
         return self._paused
+
+    @property
+    def is_screen_locked(self) -> bool:
+        """Return True when the GNOME session screen is locked."""
+        return self._screen_locked
 
     def set_paused(self, paused: bool) -> None:
         """Pause or resume clipboard ingestion (privacy / incognito mode)."""
@@ -151,18 +159,25 @@ class ClipboardMonitor:
             self._send_bridge_frame(MSG_SYNC_CURRENT, b"")
         self._read_gdk_clipboard()
 
-    def copy_to_system(self, item: ClipboardItem) -> None:
-        """Write an item back into the system clipboard without triggering self-capture."""
-        self._ignore_hash = item.content_hash()
+    def copy_to_system(
+        self, item: ClipboardItem, trigger_paste: bool = False
+    ) -> None:
+        """Write an item back into the system clipboard and optionally paste into target."""
+        digest = item.content_hash()
+        self._ignore_hash = digest
         self._ignore_until = time.monotonic() + ECHO_SUPPRESS_SECONDS
+        self._last_seen_hash = digest
+        self._suppressed_hash = None
 
         if self._bridge_conn is not None:
             if item.content_type == "text" and item.text is not None:
                 self._send_bridge_frame(MSG_SET_TEXT, item.text.encode("utf-8"))
             elif item.content_type == "image" and item.image_bytes is not None:
                 self._send_bridge_frame(MSG_SET_IMAGE, item.image_bytes)
-
-        self._set_gdk_clipboard(item)
+            if trigger_paste:
+                self._send_bridge_frame(MSG_PASTE_TARGET, b"")
+        else:
+            self._set_gdk_clipboard(item)
 
     def position_window_near_cursor(self, width: int, height: int) -> None:
         """Ask the GNOME Shell bridge to move the popup near the pointer."""
@@ -179,13 +194,24 @@ class ClipboardMonitor:
     # Echo guard & state ingestion
     # ------------------------------------------------------------------
 
+    def suppress_current(self, fallback_item: Optional[ClipboardItem] = None) -> None:
+        """Prevent the current system clipboard item from re-appearing after Clear."""
+        if self._last_seen_hash is not None:
+            self._suppressed_hash = self._last_seen_hash
+        elif fallback_item is not None:
+            self._suppressed_hash = fallback_item.content_hash()
+
     def _should_ignore(self, content_hash: str) -> bool:
-        if self._ignore_hash is None:
-            return False
-        if time.monotonic() > self._ignore_until:
-            self._ignore_hash = None
-            return False
-        return self._ignore_hash == content_hash
+        if self._ignore_hash is not None:
+            if time.monotonic() > self._ignore_until:
+                self._ignore_hash = None
+            elif self._ignore_hash == content_hash:
+                return True
+        if self._suppressed_hash is not None:
+            if content_hash == self._suppressed_hash:
+                return True
+            self._suppressed_hash = None
+        return False
 
     def _ingest_text(self, text: Optional[str]) -> None:
         if self._paused or self._screen_locked:
@@ -197,6 +223,7 @@ class ClipboardMonitor:
         digest = compute_content_hash("text", text=text)
         if self._should_ignore(digest):
             return
+        self._last_seen_hash = digest
         self._state.add_item("text", text=text)
 
     def _ingest_image(self, png_bytes: Optional[bytes]) -> None:
@@ -207,6 +234,7 @@ class ClipboardMonitor:
         digest = compute_content_hash("image", image_bytes=png_bytes)
         if self._should_ignore(digest):
             return
+        self._last_seen_hash = digest
         self._state.add_item("image", image_bytes=png_bytes)
 
     # ------------------------------------------------------------------

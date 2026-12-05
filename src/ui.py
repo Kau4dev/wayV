@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from typing import Optional
 
 import gi
@@ -16,22 +15,15 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango  # noqa: E402
 
 from clipboard_monitor import ClipboardMonitor  # noqa: E402
+from protocol import MAX_PREVIEW_CHARS, format_preview_text  # noqa: E402
 from state import ClipboardItem, ClipboardState  # noqa: E402
 
 WINDOW_WIDTH = 360
 WINDOW_HEIGHT = 480
 THUMBNAIL_MAX_HEIGHT = 90
-MAX_PREVIEW_CHARS = 320
-WAYLAND_FOCUS_GRACE_SECONDS = 0.25
 
 
-def _format_preview_text(text: str) -> str:
-    """Compact whitespace and cap length to prevent Pango layout CPU stalls."""
-    lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
-    preview = "\n".join(lines[:4]) if lines else text.strip()
-    if len(preview) > MAX_PREVIEW_CHARS:
-        return preview[:MAX_PREVIEW_CHARS].rstrip() + "…"
-    return preview
+_format_preview_text = format_preview_text
 
 
 class WayVWindow(Adw.ApplicationWindow):
@@ -53,16 +45,16 @@ class WayVWindow(Adw.ApplicationWindow):
         )
         self._state = state
         self._monitor = monitor
-        self._ignore_blur_until: float = 0.0
         self._style_manager = Adw.StyleManager.get_default()
         self._thumb_cache: dict[str, Gdk.Texture] = {}
+        self._post_present_idle_id: int = 0
+        self._reposition_timeout_id: int = 0
 
         self.add_css_class("wayv-window")
         self._sync_theme_class()
         self._style_manager.connect("notify::dark", self._on_theme_changed)
 
         self.connect("close-request", self._on_close_request)
-        self.connect("notify::is-active", self._on_active_changed)
 
         key_controller = Gtk.EventControllerKey()
         key_controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -83,17 +75,32 @@ class WayVWindow(Adw.ApplicationWindow):
     # Public visibility & lifecycle controls
     # ------------------------------------------------------------------
 
+    def _cancel_pending_timers(self) -> None:
+        if self._post_present_idle_id:
+            GLib.source_remove(self._post_present_idle_id)
+            self._post_present_idle_id = 0
+        if self._reposition_timeout_id:
+            GLib.source_remove(self._reposition_timeout_id)
+            self._reposition_timeout_id = 0
+
     def show_popup(self) -> None:
-        """Present the pop-up, refresh clipboard, focus list, and position near pointer."""
-        self._ignore_blur_until = time.monotonic() + WAYLAND_FOCUS_GRACE_SECONDS
+        """Present the pop-up, refresh clipboard, focus list, and position window."""
+        if self._monitor.is_screen_locked:
+            return
+        self._cancel_pending_timers()
         self._monitor.capture_now()
         self.present()
 
-        GLib.idle_add(self._post_present_focus_and_position)
-        GLib.timeout_add(35, self._reposition_near_cursor)
+        self._post_present_idle_id = GLib.idle_add(
+            self._post_present_focus_and_position
+        )
+        self._reposition_timeout_id = GLib.timeout_add(
+            35, self._reposition_near_cursor
+        )
 
     def hide_popup(self) -> None:
         """Hide the window without destroying it so the daemon stays instant."""
+        self._cancel_pending_timers()
         self.set_visible(False)
 
     def toggle_popup(self) -> None:
@@ -141,7 +148,17 @@ class WayVWindow(Adw.ApplicationWindow):
         self._clear_button.connect("clicked", self._on_clear_clicked)
         header.append(self._clear_button)
 
-        shell.append(header)
+        close_button = Gtk.Button.new_from_icon_name("window-close-symbolic")
+        close_button.add_css_class("flat")
+        close_button.add_css_class("wayv-close-btn")
+        close_button.set_tooltip_text("Fechar (Esc)")
+        close_button.connect("clicked", lambda _btn: self.hide_popup())
+        header.append(close_button)
+
+        header_handle = Gtk.WindowHandle()
+        header_handle.add_css_class("wayv-header-handle")
+        header_handle.set_child(header)
+        shell.append(header_handle)
 
         self._listbox = Gtk.ListBox()
         self._listbox.add_css_class("wayv-list")
@@ -235,7 +252,7 @@ class WayVWindow(Adw.ApplicationWindow):
         delete_btn.add_css_class("wayv-action-btn")
         delete_btn.set_tooltip_text("Excluir")
         delete_btn.set_focusable(False)
-        delete_btn.connect("clicked", lambda _btn, iid=item.id: self._state.remove_item(iid))
+        delete_btn.connect("clicked", lambda _btn, iid=item.id: self._on_delete_clicked(iid))
         actions.append(delete_btn)
 
         card.append(actions)
@@ -330,7 +347,17 @@ class WayVWindow(Adw.ApplicationWindow):
         else:
             button.set_tooltip_text("Pausar captura (modo privado)")
 
+    def _on_delete_clicked(self, item_id: str) -> None:
+        items = self._state.items
+        if items and items[0].id == item_id:
+            self._monitor.suppress_current(items[0])
+        self._state.remove_item(item_id)
+
     def _on_clear_clicked(self, _button: Gtk.Button) -> None:
+        top_unpinned = next(
+            (item for item in self._state.items if not item.pinned), None
+        )
+        self._monitor.suppress_current(top_unpinned)
         self._state.clear_unpinned()
 
     def _on_row_activated(
@@ -343,8 +370,13 @@ class WayVWindow(Adw.ApplicationWindow):
     def _activate_item(self, item_id: str) -> None:
         item = self._state.select_item(item_id)
         if item is not None:
-            self._monitor.copy_to_system(item)
-        self.hide_popup()
+            self._monitor.copy_to_system(item, trigger_paste=True)
+        first_row = self._listbox.get_row_at_index(0)
+        if first_row is not None:
+            self._listbox.select_row(first_row)
+        vadj = self._scroll.get_vadjustment()
+        if vadj is not None:
+            vadj.set_value(0.0)
 
     def _on_key_pressed(
         self,
@@ -398,14 +430,8 @@ class WayVWindow(Adw.ApplicationWindow):
         self.hide_popup()
         return True
 
-    def _on_active_changed(self, _window: Gtk.Window, _pspec: object) -> None:
-        if not self.get_visible() or self.is_active():
-            return
-        if time.monotonic() < self._ignore_blur_until:
-            return
-        self.hide_popup()
-
     def _post_present_focus_and_position(self) -> bool:
+        self._post_present_idle_id = 0
         self._monitor.position_window_near_cursor(WINDOW_WIDTH, WINDOW_HEIGHT)
         first_row = self._listbox.get_row_at_index(0)
         if first_row is not None:
@@ -419,6 +445,7 @@ class WayVWindow(Adw.ApplicationWindow):
         return GLib.SOURCE_REMOVE
 
     def _reposition_near_cursor(self) -> bool:
+        self._reposition_timeout_id = 0
         if self.get_visible():
             self._monitor.position_window_near_cursor(WINDOW_WIDTH, WINDOW_HEIGHT)
         return GLib.SOURCE_REMOVE

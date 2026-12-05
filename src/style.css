@@ -61,17 +61,30 @@ window.wayv-light .wayv-header {
     transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
 }
 
-.wayv-pause-btn:hover {
+.wayv-close-btn {
+    min-width: 26px;
+    min-height: 26px;
+    padding: 3px;
+    border-radius: 8px;
+    margin-left: 2px;
+    opacity: 0.75;
+    transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.wayv-pause-btn:hover,
+.wayv-close-btn:hover {
     opacity: 1.0;
 }
 
 window.wayv-dark .wayv-clear-btn:hover,
-window.wayv-dark .wayv-pause-btn:hover {
+window.wayv-dark .wayv-pause-btn:hover,
+window.wayv-dark .wayv-close-btn:hover {
     background-color: rgba(255, 255, 255, 0.10);
 }
 
 window.wayv-light .wayv-clear-btn:hover,
-window.wayv-light .wayv-pause-btn:hover {
+window.wayv-light .wayv-pause-btn:hover,
+window.wayv-light .wayv-close-btn:hover {
     background-color: rgba(0, 0, 0, 0.07);
 }
 
